@@ -159,8 +159,10 @@ warm-up affect measurements. No Rust native clock is invoked by the wrapper.
 
 The page creates cells with DOM operations and `textContent`, using a stable CSS
 class for each pentomino. The three uncovered cells use white backgrounds and
-show their actual weekday/month/day labels. Errors and `UNSOLVABLE` results clear
-the previous board; invalid requests do not become unsolvable results.
+show their actual weekday/month/day labels. Startup and date changes display the
+complete parsed layout with neutral cells and thin grid lines, without solving.
+Errors clear the board; `UNSOLVABLE` restores the unsolved layout and reports
+search statistics. Invalid requests do not become unsolvable results.
 
 ## Verification and manual checks
 
@@ -171,11 +173,16 @@ The original CLI/library has its own tests in
 https://github.com/dehne/calendar-puzzle. Clone that repository separately to run
 its tests; it is not needed as a local sibling for building this web application.
 
+Automated browser checks (no additional framework) are at `tests/startup.html`
+and `tests/boundaries.html`. They exercise real Wasm, simulated local dates,
+unsolved/solved transitions, errors, and piece outlines at desktop/mobile widths.
+
 Browser checks:
 
 1. Reload. Confirm the initial selectors match today's local weekday/month/day;
    Solve stays disabled until Wasm and the layout are ready. There is no automatic
-   solve on load.
+   solve on load. The complete unsolved layout should show all 50 calendar labels
+   and 13 blank squares, with no solve statistics.
 2. Select Saturday, January 31, then change to April. Expect April 30 with Saturday
    unchanged. Change to February: expect 29 days, no February 30, and the same
    weekday. Changing the day must also leave the weekday unchanged.
@@ -183,12 +190,15 @@ Browser checks:
    `SOLVED`, search nodes, milliseconds, 63 square cells, five of each piece, and
    exactly three labeled white cells. For Sat Oct 31 these are `(8,0)`, `(5,2)`,
    and `(8,6)`. Check the same piece keeps the same color across solves.
-4. Check a narrow viewport (320px and wider), keyboard navigation, and visible
+4. Change each selector after solving: expect the complete unsolved board and
+   ready message, with no stale pieces or statistics. Click Solve again to confirm
+   transitions work repeatedly.
+5. Check a narrow viewport (320px and wider), keyboard navigation, and visible
    focus. The controls wrap and the board keeps its 9:7 proportions.
-5. In developer tools, block the layout, generated JavaScript, or Wasm request
+6. In developer tools, block the layout, generated JavaScript, or Wasm request
    and reload with caching disabled. Expect a visible error, empty board, and
    disabled Solve. Unblock and reload to recover.
-6. To test Rust rejecting an invalid request through the form after a valid
+7. To test Rust rejecting an invalid request through the form after a valid
    solve, run this in the browser console:
 
    ```js
@@ -197,7 +207,7 @@ Browser checks:
    ```
 
    Expect an error and an empty board; select a valid day and Solve to recover.
-7. Serve the parent directory and open `/calendar-puzzle-web/` to verify relative
+8. Serve the parent directory and open `/calendar-puzzle-web/` to verify relative
    assets under a repository subpath.
 
 The shipped two-swaps arrangement solves every valid date. `UNSOLVABLE` handling

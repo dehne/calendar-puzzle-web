@@ -8,6 +8,7 @@ const month = document.getElementById("month");
 const day = document.getElementById("day");
 const button = document.getElementById("solve");
 let solver;
+let layoutCells;
 
 function setStatus(state, message) {
   status.textContent = message;
@@ -37,9 +38,8 @@ function updateDays(selectedDay = Number(day.value)) {
 }
 
 function selectionChanged() {
-  grid.replaceChildren();
-  grid.removeAttribute("aria-label");
-  setStatus("ready", "Date changed. Click Solve to find its arrangement.");
+  render(layoutCells, false);
+  setStatus("ready", "Choose a date and click Solve to see how the pieces fit.");
 }
 
 function isPentomino(label) {
@@ -60,25 +60,29 @@ function borderWidths(cells, index) {
   ];
 }
 
-function render(cells) {
+function render(cells, solved = true) {
   if (cells.length !== 63) throw new Error("The solver returned an invalid board length.");
   const fragment = document.createDocumentFragment();
   for (const [index, label] of cells.entries()) {
     const cell = document.createElement("div");
-    cell.className = isPentomino(label) ? `cell piece-${label}` : "cell excluded";
-    cell.style.borderWidth = borderWidths(cells, index).map((width) => `${width}px`).join(" ");
+    cell.className = !solved ? "cell unplaced"
+      : isPentomino(label) ? `cell piece-${label}` : "cell excluded";
+    // Unsolved squares own their top/left edges; the last row/column closes the board.
+    const widths = solved ? borderWidths(cells, index)
+      : [1, index % 9 === 8 ? 1 : 0, index >= 54 ? 1 : 0, 1];
+    cell.style.borderWidth = widths.map((width) => `${width}px`).join(" ");
     cell.textContent = label;
     fragment.append(cell);
   }
   grid.replaceChildren(fragment);
-  grid.setAttribute("aria-label", `Solution for ${weekday.value}, ${month.value} ${day.value}: 9 columns by 7 rows`);
+  grid.setAttribute("aria-label", solved
+    ? `Solution for ${weekday.value}, ${month.value} ${day.value}: 9 columns by 7 rows`
+    : "Unsolved calendar puzzle: all 63 squares, 9 columns by 7 rows");
 }
 
 function solveSelectedDate() {
   if (!solver || button.disabled) return;
   button.disabled = true;
-  grid.replaceChildren();
-  grid.removeAttribute("aria-label");
   let result;
   try {
     const start = performance.now();
@@ -92,6 +96,7 @@ function solveSelectedDate() {
       render(cells);
       setStatus("success", `SOLVED · ${weekday.value}, ${month.value} ${day.value} · ${diagnostics}`);
     } else {
+      render(layoutCells, false);
       setStatus("unsolvable", `UNSOLVABLE · ${weekday.value}, ${month.value} ${day.value} · ${diagnostics}`);
     }
   } catch (error) {
@@ -128,9 +133,10 @@ try {
   });
   weekday.addEventListener("change", selectionChanged);
   day.addEventListener("change", selectionChanged);
+  layoutCells = solver.layout_cells();
+  selectionChanged();
   controls.disabled = false;
   button.disabled = false;
-  solveSelectedDate();
 } catch (error) {
   solver?.free();
   solver = undefined;

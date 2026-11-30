@@ -48,6 +48,7 @@ select:focus-visible, button:focus-visible { outline: 3px solid #1c63ab; outline
 .piece-X { background: #e7b89c; }
 .piece-Y { background: #b8c6cc; }
 .piece-Z { background: #bad2e8; }
+.unplaced { background: #fff; color: #111; }
 .excluded { background: #fff; color: #111; }
 .note { font-size: 0.9rem; color: #434b54; }
 

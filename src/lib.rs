@@ -33,6 +33,29 @@ impl CalendarSolver {
             .ok_or_else(|| js_error(format!("Unrecognized month '{month}'")))
     }
 
+    /// All 63 parsed layout labels in row-major order; unlabeled cells are empty strings.
+    /// Coordinates come from the retained layout, not a second copy of its text.
+    pub fn layout_cells(&self) -> Vec<String> {
+        let mut cells = vec![String::new(); 63];
+        for weekday in WEEKDAYS {
+            let date = CalendarDate::parse(weekday, "Jan", "1").expect("valid weekday");
+            let (x, y) = self.layout.exclusions(date)[0];
+            cells[y * 9 + x] = weekday.to_owned();
+        }
+        for month in MONTHS {
+            let date = CalendarDate::parse("Sun", month, "1").expect("valid month");
+            let (x, y) = self.layout.exclusions(date)[1];
+            cells[y * 9 + x] = month.to_owned();
+        }
+        for day in 1..=31 {
+            let label = day.to_string();
+            let date = CalendarDate::parse("Sun", "Jan", &label).expect("valid January day");
+            let (x, y) = self.layout.exclusions(date)[2];
+            cells[y * 9 + x] = label;
+        }
+        cells
+    }
+
     /// Return a solved board or a proven-unsolvable result; errors throw in JS.
     pub fn solve(
         &self,
@@ -147,6 +170,33 @@ fn encode_solution(board: &Board, solution: &[Placement]) -> Result<Vec<String>,
 mod tests {
     use super::*;
     const TWO_SWAPS: &str = include_str!("../layouts/two-swaps.txt");
+
+    #[test]
+    fn layout_cells_match_the_parsed_layout_including_blank_squares() {
+        // A moved-label fixture proves this reads the parsed layout, not fixed positions.
+        let rearranged = TWO_SWAPS.replacen("Sun Mon", "Mon Sun", 1);
+        for text in [TWO_SWAPS, rearranged.as_str()] {
+            let solver = CalendarSolver::parse(text).unwrap();
+            let expected: Vec<_> = text
+                .split_whitespace()
+                .map(|label| if label == "." { "" } else { label })
+                .collect();
+            let cells = solver.layout_cells();
+            assert_eq!(cells.len(), 63);
+            assert_eq!(cells, expected);
+            assert_eq!(cells.iter().filter(|cell| cell.is_empty()).count(), 13);
+            assert_eq!(cells.iter().filter(|cell| !cell.is_empty()).count(), 50);
+            // Reading layout display data cannot change subsequent solving.
+            assert_eq!(solver.layout_cells(), cells);
+        }
+        let cells = CalendarSolver::parse(TWO_SWAPS).unwrap().layout_cells();
+        assert_eq!(cells[8], "Sat");
+        assert_eq!(cells[10], "Jan");
+        assert_eq!(cells[16], "Jun");
+        assert_eq!(cells[23], "Oct");
+        assert_eq!(cells[62], "31");
+        assert!(cells[9].is_empty() && cells[17].is_empty());
+    }
 
     #[test]
     fn computed_board_has_the_expected_wire_format() {

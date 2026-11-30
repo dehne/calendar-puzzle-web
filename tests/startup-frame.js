@@ -23,6 +23,11 @@ CalendarSolver.prototype.solve = function (...args) {
   if (scenario.failure === "solve") throw new Error("Test solve failure");
   return originalSolve.apply(this, args);
 };
+const originalCells = CalendarSolver.prototype.layout_cells;
+CalendarSolver.prototype.layout_cells = function () {
+  if (scenario.failure === "accessor") throw new Error("Test layout display failure");
+  return originalCells.call(this);
+};
 const originalFetch = window.fetch;
 window.fetch = async (resource, options) => {
   const path = String(resource);
@@ -30,6 +35,10 @@ window.fetch = async (resource, options) => {
   if (path.endsWith("two-swaps.txt")) {
     if (scenario.failure === "fetch") return new Response("", { status: 404 });
     if (scenario.failure === "layout") return new Response("invalid calendar layout");
+    if (scenario.failure === "unsolvable") {
+      const text = await (await originalFetch(resource, options)).text();
+      return new Response(text.replace(". Jan Feb Mar . Apr May Jun .", "Jan . Feb Mar . Apr May . Jun"));
+    }
   }
   return originalFetch(resource, options);
 };

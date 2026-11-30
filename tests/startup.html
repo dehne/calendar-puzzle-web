@@ -4,11 +4,11 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Startup solve checks</title>
+    <title>Unsolved board and startup checks</title>
   </head>
   <body>
-    <h1>Startup solve checks</h1>
-    <p>Serve the project over HTTP and open this page. Uses the production app and real Wasm solver.</p>
+    <h1>Unsolved board and startup checks</h1>
+    <p>Serve the project over HTTP. Uses the production app and real Wasm solver.</p>
     <p id="test-status" role="status" data-state="running">Running…</p>
     <pre id="results"></pre>
     <script type="module">
@@ -18,71 +18,128 @@
       const scenarios = [
         { date: [2024, 1, 29, 23, 30], expected: ["Thu", "Feb", "29"], width: 1000 },
         { date: [2026, 0, 31, 23, 30], expected: ["Sat", "Jan", "31"], width: 320 },
-        ...["wasm", "fetch", "layout", "solve"].map(failure => ({ date: [2024, 1, 29], failure, width: 320 })),
+        ...["wasm", "fetch", "layout", "accessor", "solve", "unsolvable"].map(failure => ({ date: [2024, 1, 29], failure, width: 320 })),
       ];
+      function unsolved(doc, win, labels) {
+        const grid = doc.getElementById("solution");
+        const cells = [...grid.children];
+        assert(cells.length === 63, "Wrong unsolved board size");
+        assert(cells.every((cell, i) => cell.textContent === labels[i]), "Wrong complete layout labels");
+        assert(cells.filter(cell => cell.textContent === "").length === 13, "Blank cells missing or showing dots");
+        assert(cells.every(cell => cell.className === "cell unplaced"), "Stale solved styles or selected-date highlighting");
+        assert(new Set(cells.map(cell => win.getComputedStyle(cell).backgroundColor)).size === 1, "Unequal unsolved backgrounds");
+        assert(grid.getAttribute("aria-label").startsWith("Unsolved calendar puzzle:"), "Wrong unsolved accessible label");
+        assert(!/search nodes|\d+\.\d+ ms/.test(doc.getElementById("status").textContent), "Stale solution statistics");
+        assert(doc.documentElement.scrollWidth <= win.innerWidth, "Horizontal overflow");
+        for (let i = 0; i < cells.length; i++) {
+          const box = cells[i].getBoundingClientRect();
+          const style = win.getComputedStyle(cells[i]);
+          const row = Math.floor(i / 9), col = i % 9;
+          assert(Math.abs(box.width - box.height) < 0.1, "Nonsquare unsolved cell");
+          assert(style.borderTopWidth === "1px" && style.borderLeftWidth === "1px", "Missing top/left grid boundary");
+          assert(style.borderRightWidth === (col === 8 ? "1px" : "0px"), "Doubled or missing right boundary");
+          assert(style.borderBottomWidth === (row === 6 ? "1px" : "0px"), "Doubled or missing bottom boundary");
+          if (col < 8) assert(Math.abs(box.right - cells[i + 1].getBoundingClientRect().left) < 0.001, "Horizontal seam");
+          if (row < 6) assert(Math.abs(box.bottom - cells[i + 9].getBoundingClientRect().top) < 0.001, "Vertical seam");
+        }
+      }
+      function solved(doc, labels, date) {
+        const grid = doc.getElementById("solution");
+        const cells = [...grid.children];
+        assert(doc.getElementById("status").dataset.state === "success", "Solve did not succeed");
+        assert(cells.length === 63 && !doc.querySelector(".unplaced"), "Stale unsolved cells/styles");
+        assert(cells.filter(c => c.classList.contains("excluded")).length === 3, "Wrong exclusion count");
+        for (const label of date) assert(cells[labels.indexOf(label)].textContent === label, `Wrong location for ${label}`);
+        for (const letter of "FILPNTUVWXYZ") assert(cells.filter(c => c.textContent === letter).length === 5, `Wrong count for ${letter}`);
+        assert(grid.getAttribute("aria-label").startsWith("Solution for "), "Wrong solved accessible label");
+        assert(/\d[\d,]* search nodes · \d+\.\d{2} ms/.test(doc.getElementById("status").textContent), "Missing statistics or timing");
+      }
       try {
-        const response = await fetch("../index.html");
-        assert(response.ok, "Could not load production HTML");
-        const html = await response.text();
+        const html = await (await fetch("../index.html")).text();
+        const layout = await (await fetch("../layouts/two-swaps.txt")).text();
+        const originalLabels = layout.trim().split(/\s+/).map(label => label === "." ? "" : label);
         for (const scenario of scenarios) {
           const frame = document.createElement("iframe");
           frame.title = "Startup scenario";
-          frame.style.cssText = `width:${scenario.width}px;height:900px;border:0`;
+          frame.style.cssText = `width:${scenario.width}px;height:1000px;border:0`;
           frame.dataset.scenario = JSON.stringify(scenario);
-          // The base keeps production assets working beneath any repository subpath.
+          // Absolute test asset URLs avoid speculative srcdoc requests to the test directory.
           frame.srcdoc = html.replace("<head>", `<head><base href="${new URL("../", location.href)}">`)
-            .replace('src="./app.js"', 'src="./tests/startup-frame.js"');
+            .replace('href="./style.css"', `href="${new URL("../style.css", location.href)}"`)
+            .replace('src="./app.js"', `src="${new URL("./startup-frame.js", location.href)}"`);
           await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
           const win = frame.contentWindow;
-          // An async module may still be initializing when the frame's load fires.
           while (!win.startupChecks?.complete) await new Promise(resolve => setTimeout(resolve, 10));
           const doc = frame.contentDocument;
           const checks = win.startupChecks;
-          assert(checks.initiallyDisabled, "Controls enabled before initialization");
           const appStatus = doc.getElementById("status");
           const button = doc.getElementById("solve");
           const grid = doc.getElementById("solution");
-          assert(checks.calls.length === (scenario.failure === "solve" || !scenario.failure ? 1 : 0), "Wrong startup solve count");
-          if (scenario.failure) {
-            assert(appStatus.dataset.state === "error" && appStatus.textContent.startsWith("Error:"), "Missing error report");
-            assert(grid.children.length === 0 && !grid.hasAttribute("aria-label"), "Stale solution after error");
-            assert(button.disabled === (scenario.failure !== "solve"), "Wrong button state after failure");
-            assert(checks.errors.length === 1, "Expected one initialization or solving error");
-            output.textContent += `PASS ${scenario.failure} failure: ${appStatus.textContent}\n`;
+          const selectors = ["weekday", "month", "day"].map(id => doc.getElementById(id));
+          const [weekday, month, day] = selectors;
+          const change = element => element.dispatchEvent(new win.Event("change", { bubbles: true }));
+          assert(checks.initiallyDisabled && checks.calls.length === 0, "Controls ready too early or startup invoked solving");
+          if (["wasm", "fetch", "layout", "accessor"].includes(scenario.failure)) {
+            assert(appStatus.dataset.state === "error" && appStatus.textContent.startsWith("Error:"), "Missing initialization error");
+            assert(grid.children.length === 0 && !grid.hasAttribute("aria-label"), "Stale board after initialization failure");
+            assert(button.disabled && checks.errors.length === 1, "Wrong initialization error/button state");
+          } else if (scenario.failure === "solve") {
+            unsolved(doc, win, originalLabels);
+            button.click();
+            assert(checks.calls.length === 1 && appStatus.dataset.state === "error" && checks.errors.length === 1, "Missing solving error");
+            assert(grid.children.length === 0 && !grid.hasAttribute("aria-label") && !button.disabled, "Misleading board or disabled retry after solve error");
+            day.value = "28"; change(day);
+            unsolved(doc, win, originalLabels);
+            assert(checks.calls.length === 1 && appStatus.dataset.state === "ready", "Selection did not recover from solve error");
+          } else if (scenario.failure === "unsolvable") {
+            weekday.value = "Mon"; change(weekday); month.value = "Jan"; change(month); day.value = "1"; change(day);
+            button.click();
+            assert(checks.calls.length === 1 && appStatus.dataset.state === "unsolvable", "Unsolvable result was confused with error");
+            assert(grid.children.length === 63 && !doc.querySelector('[class*="piece-"]') && /search nodes/.test(appStatus.textContent), "Stale solution or missing unsolvable statistics");
           } else {
             assert(checks.errors.length === 0, `Unexpected console error: ${checks.errors}`);
-            const selectors = ["weekday", "month", "day"].map(id => doc.getElementById(id));
             assert(JSON.stringify(selectors.map(e => e.value)) === JSON.stringify(scenario.expected), "Wrong local date selectors");
-            assert(JSON.stringify(checks.calls[0]) === JSON.stringify(scenario.expected), "Solved a different date");
-            assert(appStatus.dataset.state === "success" && grid.children.length === 63, "No automatic solution");
-            assert(/\d[\d,]* search nodes · \d+\.\d{2} ms/.test(appStatus.textContent), "Missing statistics or timing");
-            assert(!button.disabled, "Manual Solve still disabled");
-            assert(doc.documentElement.scrollWidth <= scenario.width, "Horizontal overflow");
-            const layout = await (await fetch("../layouts/two-swaps.txt")).text();
-            const labels = layout.trim().split(/\s+/);
-            const cells = [...grid.children];
-            const excluded = cells.filter(c => c.classList.contains("excluded"));
-            assert(excluded.length === 3, "Wrong exclusion count");
-            for (const label of scenario.expected) {
-              assert(cells[labels.indexOf(label)].textContent === label, `Wrong location for ${label}`);
-            }
+            assert(appStatus.dataset.state === "ready" && !button.disabled, "Initialization did not reach ready state");
+            unsolved(doc, win, originalLabels);
+            // Check layout accessor output, not a separate maintained JS board definition.
+            const { default: init, CalendarSolver } = await import("../pkg/calendar_puzzle_web.js");
+            await init();
+            const comparison = new CalendarSolver(layout);
+            assert(JSON.stringify(comparison.layout_cells()) === JSON.stringify(originalLabels), "Wasm layout differs from authoritative file");
+            comparison.free();
             button.click();
-            assert(checks.calls.length === 2 && appStatus.dataset.state === "success", "Manual solve failed");
-            const [weekday, month, day] = selectors;
-            const change = element => element.dispatchEvent(new win.Event("change", { bubbles: true }));
-            weekday.value = "Mon"; change(weekday);
+            assert(checks.calls.length === 1 && JSON.stringify(checks.calls[0]) === JSON.stringify(scenario.expected), "Manual Solve used wrong date");
+            solved(doc, originalLabels, scenario.expected);
+            const currentDay = day.value;
+            weekday.value = weekday.value === "Mon" ? "Tue" : "Mon"; change(weekday);
+            assert(day.value === currentDay && appStatus.dataset.state === "ready", "Weekday change modified date or status");
+            unsolved(doc, win, originalLabels);
+            assert(checks.calls.length === 1, "Weekday change invoked solving");
+            button.click();
+            solved(doc, originalLabels, selectors.map(e => e.value));
             month.value = "Jan"; change(month); day.value = "31"; change(day);
-            month.value = "Apr"; change(month);
-            assert(day.value === "30" && weekday.value === "Mon", "Month clamping or weekday independence changed");
-            assert(checks.calls.length === 2 && grid.children.length === 0, "Selector change solved or left a stale board");
             button.click();
-            assert(checks.calls.length === 3 && appStatus.dataset.state === "success", "Changed-date manual solve failed");
-            output.textContent += `PASS ${scenario.width}px local ${scenario.expected.join(" ")}: one startup solve, manual solve, controls, labels, statistics\n`;
+            month.value = "Apr"; change(month);
+            assert(day.value === "30", "April day clamping changed");
+            unsolved(doc, win, originalLabels);
+            month.value = "Feb"; change(month);
+            assert(day.value === "29" && day.options.length === 29, "February 29 or clamping changed");
+            unsolved(doc, win, originalLabels);
+            assert(checks.calls.length === 3, "Month change invoked solving");
+            button.click();
+            solved(doc, originalLabels, selectors.map(e => e.value));
+            day.value = "28"; change(day);
+            unsolved(doc, win, originalLabels);
+            assert(checks.calls.length === 4, "Day change invoked solving");
+            button.click();
+            solved(doc, originalLabels, selectors.map(e => e.value));
+            assert(checks.calls.length === 5 && checks.errors.length === 0, "Repeated transitions introduced errors");
           }
+          output.textContent += `PASS ${scenario.width}px ${scenario.failure || scenario.expected.join(" ")}: startup, transitions, controls, rendering and errors\n`;
           frame.remove();
         }
         status.dataset.state = "passed";
-        status.textContent = "PASS: startup, manual solving, and error scenarios.";
+        status.textContent = "PASS: all eight unsolved-board, manual solving, and error scenarios.";
       } catch (error) {
         status.dataset.state = "failed";
         status.textContent = `FAIL: ${error.message}`;
